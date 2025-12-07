@@ -1,0 +1,60 @@
+// This is your Prisma schema file
+// Database: db_67130500030
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ตาราง subjects
+model Subject {
+  id          Int      @id @default(autoincrement()) @db.UnsignedTinyInt
+  subjectCode String   @unique @map("subject_code") @db.Char(6)
+  title       String   @db.VarChar(40)
+  credit      Float    @default(3)
+  courses     Course[]
+
+  @@unique([id], name: "subjects_id_key")
+  @@map("subjects")
+}
+
+// ตาราง courses
+model Course {
+  id            Int             @id @default(autoincrement()) @db.UnsignedTinyInt
+  subjectId     Int             @map("subject_id")
+  year          Int             @db.Year
+  subject       Subject         @relation(fields: [subjectId], references: [id])
+  courseStudent CourseStudent[]
+
+  @@unique([id], name: "courses_id_key")
+  @@index([subjectId], name: "idx_fk_subject_id")
+  @@map("courses")
+}
+
+// ตาราง students
+model Student {
+  id            Int             @id @default(autoincrement()) @db.UnsignedTinyInt
+  name          String          @db.VarChar(40)
+  courseStudent CourseStudent[]
+
+  @@unique([id], name: "students_id_key")
+  @@map("students")
+}
+
+// ตาราง course_student (junction table)
+model CourseStudent {
+  courseId  Int     @map("course_id") @db.UnsignedTinyInt
+  studentId Int     @map("student_id") @db.UnsignedTinyInt
+  grade     Float   @db.Double
+  course    Course  @relation(fields: [courseId], references: [id])
+  student   Student @relation(fields: [studentId], references: [id])
+
+  @@id([courseId, studentId])
+  @@index([courseId], name: "idx_fk_course_id")
+  @@index([studentId], name: "idx_fk_student_id")
+  @@map("course_student")
+}
