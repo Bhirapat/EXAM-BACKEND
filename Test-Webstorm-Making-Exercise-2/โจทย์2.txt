@@ -1,0 +1,454 @@
+## 🎯 โจทย์: ระบบจัดการห้องสมุดออนไลน์ (Library Management System)
+
+คุณได้รับมอบหมายให้พัฒนา Backend API สำหรับระบบจัดการห้องสมุดออนไลน์ โดยใช้:
+- **Node.js + Express.js**
+- **MySQL + Prisma ORM**
+- **JWT Authentication**
+- **RBAC Authorization**
+
+---
+
+## 📊 Database Schema
+
+### ตาราง users
+```prisma
+model User {
+  id        Int      @id @default(autoincrement())
+  email     String   @unique
+  username  String   @unique
+  password  String   // hash ด้วย Argon2
+  role      Role     @default(USER)
+  active    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  borrowings Borrowing[]
+}
+
+enum Role {
+  ADMIN
+  LIBRARIAN
+  USER
+}
+```
+
+### ตาราง books
+```prisma
+model Book {
+  id            Int      @id @default(autoincrement())
+  title         String
+  author        String
+  isbn          String   @unique
+  publisher     String?
+  publishedYear Int?
+  category      String
+  totalCopies   Int      @default(1)
+  availableCopies Int    @default(1)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  borrowings Borrowing[]
+}
+```
+
+### ตาราง borrowings
+```prisma
+model Borrowing {
+  id          Int       @id @default(autoincrement())
+  userId      Int
+  bookId      Int
+  borrowDate  DateTime  @default(now())
+  dueDate     DateTime
+  returnDate  DateTime?
+  status      BorrowStatus @default(BORROWED)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  
+  user User @relation(fields: [userId], references: [id])
+  book Book @relation(fields: [bookId], references: [id])
+}
+
+enum BorrowStatus {
+  BORROWED
+  RETURNED
+  OVERDUE
+}
+```
+
+---
+
+## 📝 ส่วนที่ 1: Authentication & Authorization (30 คะแนน)
+
+### 1.1 User Registration (10 คะแนน)
+
+**Endpoint:** `POST /api/auth/register`
+
+**Requirements:**
+- รับข้อมูล: `{ email, username, password }`
+- Hash password ด้วย Argon2
+- สร้าง user ใหม่โดย `active = false`
+- ส่ง response กลับ (ห้ามส่ง password)
+
+**Validation Rules:**
+- `email`: ต้องเป็น email format และไม่ซ้ำ
+- `username`: ความยาว 3-20 ตัวอักษร และไม่ซ้ำ
+- `password`: ความยาวอย่างน้อย 8 ตัวอักษร
+
+**Error Handling:**
+- 400 Bad Request: validation ผิดพลาด
+- 409 Conflict: email หรือ username ซ้ำ
+
+**ตัวอย่าง Request:**
+```json
+{
+  "email": "john@example.com",
+  "username": "john_doe",
+  "password": "SecurePass123"
+}
+```
+
+**ตัวอย่าง Response (201 Created):**
+```json
+{
+  "message": "User registered successfully",
+  "user": {
+    "id": 1,
+    "email": "john@example.com",
+    "username": "john_doe",
+    "role": "USER",
+    "active": false
+  }
+}
+```
+
+---
+
+### 1.2 User Login (10 คะแนน)
+
+**Endpoint:** `POST /api/auth/login`
+
+**Requirements:**
+- รับข้อมูล: `{ email, password }`
+- ตรวจสอบ email มีในระบบหรือไม่
+- ตรวจสอบ password ด้วย argon2.verify()
+- ตรวจสอบ user.active === true
+- สร้าง JWT access token (exp: 30m) ที่มี payload: `{ id, email, role }`
+- ส่ง token กลับ
+
+**Error Handling:**
+- 400 Bad Request: validation ผิดพลาด
+- 401 Unauthorized: email/password ผิด หรือ account ยัง inactive
+
+**ตัวอย่าง Request:**
+```json
+{
+  "email": "john@example.com",
+  "password": "SecurePass123"
+}
+```
+
+**ตัวอย่าง Response (200 OK):**
+```json
+{
+  "message": "Login successful",
+  "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "user": {
+    "id": 1,
+    "email": "john@example.com",
+    "username": "john_doe",
+    "role": "USER"
+  }
+}
+```
+
+---
+
+### 1.3 Authentication & Authorization Middleware (10 คะแนน)
+
+**Requirements:**
+
+**authenticate middleware:**
+- ตรวจสอบ `Authorization: Bearer <token>` header
+- Verify JWT token
+- Decode token และใส่ใน `req.user`
+- Error: 401 Unauthorized ถ้าไม่มี token หรือ token ไม่ valid
+
+**authorize(...roles) middleware:**
+- รับ allowed roles เป็น parameter
+- ตรวจสอบว่า `req.user.role` อยู่ใน allowed roles หรือไม่
+- Error: 403 Forbidden ถ้าไม่มีสิทธิ์
+
+**ตัวอย่างการใช้งาน:**
+```javascript
+// ทุกคนที่ login แล้วเข้าได้
+router.get('/profile', authenticate, controller.getProfile);
+
+// เฉพาะ ADMIN
+router.delete('/users/:id', authenticate, authorize('ADMIN'), controller.deleteUser);
+
+// เฉพาะ ADMIN และ LIBRARIAN
+router.post('/books', authenticate, authorize('ADMIN', 'LIBRARIAN'), controller.createBook);
+```
+
+---
+
+## 📚 ส่วนที่ 2: Books Management (35 คะแนน)
+
+### 2.1 Get All Books (10 คะแนน)
+
+**Endpoint:** `GET /api/books`
+
+**Requirements:**
+- **Public route** (ไม่ต้อง authenticate)
+- รองรับ pagination: `?page=1&pageSize=10`
+- รองรับ search: `?search=harry` (ค้นหาใน title, author, isbn)
+- รองรับ category filter: `?category=Fiction`
+- รองรับ sorting: `?sortBy=title:asc` หรือ `?sortBy=publishedYear:desc`
+
+**Default values:**
+- page: 1
+- pageSize: 10
+- sortBy: id:asc
+
+**ตัวอย่าง Response (200 OK):**
+```json
+{
+  "data": [
+    {
+      "id": 1,
+      "title": "Harry Potter and the Philosopher's Stone",
+      "author": "J.K. Rowling",
+      "isbn": "9780747532699",
+      "publisher": "Bloomsbury",
+      "publishedYear": 1997,
+      "category": "Fantasy",
+      "totalCopies": 5,
+      "availableCopies": 3
+    }
+  ],
+  "pagination": {
+    "page": 1,
+    "pageSize": 10,
+    "total": 45,
+    "totalPages": 5
+  }
+}
+```
+
+---
+
+### 2.2 Get Book by ID (5 คะแนน)
+
+**Endpoint:** `GET /api/books/:id`
+
+**Requirements:**
+- **Public route**
+- แสดงรายละเอียดหนังสือ
+- Error: 404 Not Found ถ้าไม่พบหนังสือ
+
+---
+
+### 2.3 Create Book (10 คะแนน)
+
+**Endpoint:** `POST /api/books`
+
+**Requirements:**
+- **Protected route:** เฉพาะ ADMIN และ LIBRARIAN
+- รับข้อมูล: `{ title, author, isbn, publisher?, publishedYear?, category, totalCopies }`
+- ตั้งค่า `availableCopies = totalCopies`
+
+**Validation Rules:**
+- `title`: required, string, 1-200 ตัวอักษร
+- `author`: required, string, 1-100 ตัวอักษร
+- `isbn`: required, string, ต้อง unique, pattern: 13 หลัก
+- `category`: required, string
+- `totalCopies`: required, integer, min: 1
+- `publishedYear`: optional, integer, ระหว่าง 1800-2025
+
+**Error Handling:**
+- 400 Bad Request: validation error
+- 401 Unauthorized: ไม่ได้ login
+- 403 Forbidden: ไม่มีสิทธิ์ (ไม่ใช่ ADMIN/LIBRARIAN)
+- 409 Conflict: ISBN ซ้ำ
+
+---
+
+### 2.4 Update Book (5 คะแนน)
+
+**Endpoint:** `PUT /api/books/:id`
+
+**Requirements:**
+- **Protected route:** เฉพาะ ADMIN และ LIBRARIAN
+- อัพเดทข้อมูลหนังสือ
+- Validation เหมือน Create Book
+- Error: 404 Not Found ถ้าไม่พบหนังสือ
+
+---
+
+### 2.5 Delete Book (5 คะแนน)
+
+**Endpoint:** `DELETE /api/books/:id`
+
+**Requirements:**
+- **Protected route:** เฉพาะ ADMIN เท่านั้น
+- ลบหนังสือ
+- **ตรวจสอบ:** ต้องไม่มีการยืมที่ยัง status = BORROWED อยู่
+- Error: 400 Bad Request ถ้ามีการยืมอยู่
+- Error: 404 Not Found ถ้าไม่พบหนังสือ
+
+---
+
+## 📖 ส่วนที่ 3: Borrowing Management (35 คะแนน)
+
+### 3.1 Borrow Book (15 คะแนน)
+
+**Endpoint:** `POST /api/borrowings`
+
+**Requirements:**
+- **Protected route:** ทุก role ที่ login แล้ว
+- รับข้อมูล: `{ bookId }`
+- userId ได้จาก `req.user.id`
+- ตั้งค่า:
+  - `borrowDate`: วันที่ปัจจุบัน
+  - `dueDate`: 14 วันหลังจากวันยืม
+  - `status`: BORROWED
+- **Business Logic ที่ต้องตรวจสอบ:**
+  1. ✅ หนังสือต้องมีอยู่จริง (404 Not Found)
+  2. ✅ `availableCopies > 0` (400 Bad Request: "Book not available")
+  3. ✅ User ต้องไม่มีหนังสือเล่มนี้ที่ยังยืมอยู่ (status = BORROWED) (400 Bad Request: "You already borrowed this book")
+  4. ✅ User ต้องไม่มีหนังสือที่ค้างคืน (status = OVERDUE) เกิน 3 เล่ม (403 Forbidden: "Too many overdue books")
+- **ลด availableCopies ลง 1**
+
+**ตัวอย่าง Request:**
+```json
+{
+  "bookId": 1
+}
+```
+
+**ตัวอย่าง Response (201 Created):**
+```json
+{
+  "message": "Book borrowed successfully",
+  "borrowing": {
+    "id": 1,
+    "userId": 1,
+    "bookId": 1,
+    "borrowDate": "2024-12-08T10:00:00Z",
+    "dueDate": "2024-12-22T10:00:00Z",
+    "status": "BORROWED",
+    "book": {
+      "title": "Harry Potter and the Philosopher's Stone",
+      "author": "J.K. Rowling"
+    }
+  }
+}
+```
+
+---
+
+### 3.2 Return Book (10 คะแนน)
+
+**Endpoint:** `PUT /api/borrowings/:id/return`
+
+**Requirements:**
+- **Protected route:** ทุก role ที่ login แล้ว
+- **Business Logic:**
+  1. ✅ ตรวจสอบว่า borrowing มีอยู่จริง (404 Not Found)
+  2. ✅ ตรวจสอบว่าเป็นของ user คนนี้: `borrowing.userId === req.user.id` (403 Forbidden: "Not your borrowing")
+  3. ✅ ตรวจสอบว่า status = BORROWED หรือ OVERDUE (400 Bad Request: "Already returned")
+- ตั้งค่า:
+  - `returnDate`: วันที่ปัจจุบัน
+  - `status`: RETURNED
+- **เพิ่ม availableCopies ขึ้น 1**
+
+**ตัวอย่าง Response (200 OK):**
+```json
+{
+  "message": "Book returned successfully",
+  "borrowing": {
+    "id": 1,
+    "returnDate": "2024-12-15T14:30:00Z",
+    "status": "RETURNED"
+  }
+}
+```
+
+---
+
+### 3.3 Get My Borrowings (5 คะแนน)
+
+**Endpoint:** `GET /api/borrowings/my`
+
+**Requirements:**
+- **Protected route:** ทุก role ที่ login แล้ว
+- แสดงรายการยืมของ user ที่ login อยู่
+- รองรับ filter: `?status=BORROWED`
+- แสดงข้อมูลหนังสือที่ยืมด้วย (join book table)
+
+**ตัวอย่าง Response (200 OK):**
+```json
+{
+  "data": [
+    {
+      "id": 1,
+      "borrowDate": "2024-12-08T10:00:00Z",
+      "dueDate": "2024-12-22T10:00:00Z",
+      "returnDate": null,
+      "status": "BORROWED",
+      "book": {
+        "id": 1,
+        "title": "Harry Potter and the Philosopher's Stone",
+        "author": "J.K. Rowling",
+        "isbn": "9780747532699"
+      }
+    }
+  ]
+}
+```
+
+---
+
+### 3.4 Get All Borrowings (Admin/Librarian) (5 คะแนน)
+
+**Endpoint:** `GET /api/borrowings`
+
+**Requirements:**
+- **Protected route:** เฉพาะ ADMIN และ LIBRARIAN
+- แสดงรายการยืมทั้งหมด
+- รองรับ pagination และ filter ตาม status
+- แสดงข้อมูล user และ book ด้วย
+
+---
+
+## 🛠️ ส่วนที่ 4: Additional Requirements (โบนัส 10 คะแนน)
+
+### 4.1 Global Error Handler (5 คะแนน)
+
+สร้าง Error-handling middleware ที่:
+- จัดการ error ทุกประเภท
+- ส่ง response ในรูปแบบมาตรฐาน:
+```json
+{
+  "error": "ERROR_CODE",
+  "status": 400,
+  "message": "Error message here",
+  "timestamp": "2024-12-08T10:00:00Z"
+}
+```
+- ซ่อน stack trace ใน production
+- แสดง stack trace ใน development
+
+---
+
+### 4.2 Cron Job - Update Overdue Status (5 คะแนน)
+
+สร้าง function ที่:
+- รันทุก 1 ชั่วโมง (หรือเมื่อเรียก API)
+- อัพเดท borrowings ที่:
+  - `status = BORROWED`
+  - `dueDate < now()`
+  - เปลี่ยนเป็น `status = OVERDUE`
+
+**Endpoint สำหรับ manual trigger:** `POST /api/admin/update-overdue`
+- **Protected:** เฉพาะ ADMIN
