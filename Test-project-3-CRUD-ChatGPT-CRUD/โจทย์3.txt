@@ -1,0 +1,35 @@
+🚀 FINAL PROJECT (CRUD ใหม่): Inventory Management System
+🎯 สิ่งที่โจทย์ต้องการ (สรุปง่ายๆ)
+✔ สร้างระบบจัดการ “สินค้า + สต็อกสินค้า”
+
+โดยมี 2 entity:
+
+1) Product
+
+บันทึกข้อมูลสินค้า
+
+ห้าม SKU ซ้ำ
+
+มีการ sort/pagination
+
+2) StockMovement
+
+การเพิ่มหรือลดสต็อก
+
+type = IN หรือ OUT
+
+OUT ห้ามทำให้สต็อกติดลบ
+
+✔ API ตามที่ต้องทำ
+PRODUCT API
+Method	Endpoint	Function
+GET	/products	pagination + sorting
+GET	/products/:id	ดูสินค้า + stock
+POST	/products	เพิ่มสินค้า (เช็ก SKU)
+PUT	/products/:id	แก้ไขสินค้า
+DELETE	/products/:id	ลบสินค้า + ลบ movement ทั้งหมด
+STOCK API
+Method	Endpoint	Function
+GET	/products/:id/movements	ดูประวัติ movement
+POST	/stocks	เพิ่ม IN/OUT (OUT ห้ามติดลบ)
+DELETE	/stocks/:id	ลบ movement
